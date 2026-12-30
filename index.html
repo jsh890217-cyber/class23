@@ -369,6 +369,15 @@
         .replace(/'/g, "&#39;");
     }
 
+    // 기존 제출 데이터(status 필드가 없는 문서 포함)는 모두 최종 제출 완료로 인식
+    function isFinalSubmitted(sub) {
+      return Boolean(sub) && sub.status !== "draft";
+    }
+
+    function isDraftSubmission(sub) {
+      return Boolean(sub) && sub.status === "draft";
+    }
+
     function showToast(msg, type = "info") {
       const box = $("toast-container");
       const colors = {
@@ -385,7 +394,7 @@
         el.style.opacity = "0";
         el.style.transition = "opacity 0.25s";
         setTimeout(() => el.remove(), 260);
-      }, 3000);
+      }, 3200);
     }
 
     function detectInAppBrowser() {
@@ -790,7 +799,9 @@
         const tm = getBoardTypeMeta(b.type);
         const dl = getBoardDeadlineInfo(b);
         const active = state.currentView === "board" && state.currentBoardId === b.id;
-        const submitted = !state.isTeacher && Boolean(state.mySubmissions[b.id]);
+        const mySub = state.mySubmissions[b.id];
+        const finalDone = !state.isTeacher && isFinalSubmitted(mySub);
+        const draftDone = !state.isTeacher && isDraftSubmission(mySub);
         return `
           <button data-board-id="${esc(b.id)}" class="board-nav-item w-full text-left px-3 py-2.5 rounded-xl transition flex items-center justify-between gap-2 ${active ? "nav-active" : "text-stone-700 hover:bg-kraft"}">
             <div class="flex items-center gap-2 min-w-0">
@@ -798,7 +809,7 @@
               <span class="text-sm truncate">${esc(b.title)}</span>
             </div>
             <div class="flex items-center gap-1 shrink-0">
-              ${submitted ? `<span title="제출 완료" class="text-xs">✅</span>` : ""}
+              ${finalDone ? `<span title="최종 제출 완료" class="text-xs">✅</span>` : (draftDone ? `<span title="임시저장 중 (미제출)" class="text-xs">📝</span>` : "")}
               <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold ${dl.badgeClass}">${esc(dl.label)}</span>
             </div>
           </button>
@@ -843,7 +854,9 @@
         ? state.boards.map((b) => {
             const tm = getBoardTypeMeta(b.type);
             const dl = getBoardDeadlineInfo(b);
-            const submitted = !state.isTeacher && Boolean(state.mySubmissions[b.id]);
+            const mySub = state.mySubmissions[b.id];
+            const finalDone = !state.isTeacher && isFinalSubmitted(mySub);
+            const draftDone = !state.isTeacher && isDraftSubmission(mySub);
             return `
               <div data-open-board="${esc(b.id)}" class="diary-card p-5 cursor-pointer hover:border-warm hover:-translate-y-0.5 transition flex flex-col justify-between gap-4">
                 <div class="space-y-2.5">
@@ -862,9 +875,12 @@
                   <span class="text-stone-400">📅 ${esc(dl.detail)}</span>
                   ${state.isTeacher
                     ? `<span class="font-bold text-warm">결과·설정 보기 →</span>`
-                    : (submitted
+                    : (finalDone
                         ? `<span class="font-bold text-emerald-600">✅ 제출 완료</span>`
-                        : `<span class="font-bold text-ink">${dl.closed ? "확인하기 →" : "작성하기 →"}</span>`
+                        : (draftDone
+                            ? `<span class="font-bold text-amber-600">📝 임시저장 중</span>`
+                            : `<span class="font-bold text-ink">${dl.closed ? "확인하기 →" : "작성하기 →"}</span>`
+                          )
                       )
                   }
                 </div>
@@ -1025,11 +1041,32 @@
 
     // ---------------------------------------------------------
     // 9-A. Student Submission Form (susi2028 & custom poll/text)
+    //      with Cloud Draft Save (임시저장)
     // ---------------------------------------------------------
     function renderStudentSubmissionForm(targetEl, board, isPreview = false) {
       const dl = getBoardDeadlineInfo(board);
       const existing = isPreview ? null : state.mySubmissions[board.id];
+      const finalDone = isFinalSubmitted(existing);
+      const draftDone = isDraftSubmission(existing);
       const readOnly = !isPreview && dl.closed;
+
+      // Status Banner
+      let statusBannerHtml = "";
+      if (readOnly) {
+        if (finalDone) {
+          statusBannerHtml = `<div class="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-semibold">🔒 현재 마감된 게시판입니다. 제출한 내용 확인만 가능합니다.</div>`;
+        } else if (draftDone) {
+          statusBannerHtml = `<div class="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-semibold">🔒 현재 마감된 게시판입니다. (임시저장 상태이며 최종 제출되지 않았습니다.)</div>`;
+        } else {
+          statusBannerHtml = `<div class="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-semibold">🔒 현재 마감된 게시판입니다.</div>`;
+        }
+      } else if (!isPreview) {
+        if (finalDone) {
+          statusBannerHtml = `<div class="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold">✅ 최종 제출 완료 (${formatTime(existing.updatedAt)}) — 마감 전까지 언제든 수정 후 저장할 수 있어요.</div>`;
+        } else if (draftDone) {
+          statusBannerHtml = `<div class="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm font-semibold">📝 임시저장됨 (${formatTime(existing.updatedAt)}) — 아직 <b>최종 제출 전</b>이에요! 작성을 마치면 아래 <b>[최종 제출하기]</b> 버튼을 꼭 눌러 주세요.</div>`;
+        }
+      }
 
       // Public poll summary shared by teacher
       let publicSummaryHtml = "";
@@ -1045,9 +1082,17 @@
           : Array.from({ length: 6 }, () => ({ univ: "", major: "", track: "", minScore: "" }));
 
         targetEl.innerHTML = `
-          ${readOnly ? `<div class="mb-4 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-semibold">🔒 현재 마감된 게시판입니다. 제출한 내용 확인만 가능합니다.</div>` : ""}
-          ${existing ? `<div class="mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">✅ 최종 제출 완료 (${formatTime(existing.updatedAt)}) — 마감 전까지 언제든 수정할 수 있어요.</div>` : ""}
+          ${statusBannerHtml}
           <form id="susi-form" class="space-y-5">
+            ${!readOnly && !isPreview && !finalDone ? `
+              <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 rounded-xl bg-kraft/80 border border-stone-200">
+                <span class="text-xs text-stone-600 font-medium">💡 작성 도중 <b>임시저장</b>을 누르면 폰·컴퓨터 어디서든 이어서 쓸 수 있어요.</span>
+                <button type="button" class="btn-susi-draft px-3.5 py-1.5 rounded-lg bg-white border border-stone-300 hover:border-ink text-ink text-xs font-extrabold shadow-sm transition">
+                  💾 임시저장
+                </button>
+              </div>
+            ` : ""}
+
             <div class="diary-card p-5 space-y-2.5">
               <h3 class="font-extrabold text-ink">1. 희망 진로 및 지원 동기</h3>
               <p class="text-xs text-stone-500 bg-kraft/70 p-3 rounded-xl">${esc(g.sec1)}</p>
@@ -1096,31 +1141,49 @@
             </div>
 
             ${!readOnly && !isPreview ? `
-              <div class="flex justify-end">
-                <button type="submit" class="px-7 py-3.5 rounded-xl bg-warm text-white font-extrabold text-sm hover:opacity-95 shadow-md transition">
-                  ${existing ? "수정 내용 저장하기" : "제출하기"}
-                </button>
+              <div class="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                ${!finalDone ? `
+                  <button type="button" class="btn-susi-draft px-5 py-3.5 rounded-xl bg-white border-2 border-stone-300 hover:border-ink text-ink font-extrabold text-sm shadow-sm transition">
+                    💾 임시저장
+                  </button>
+                  <button id="btn-susi-submit" type="submit" class="px-7 py-3.5 rounded-xl bg-warm text-white font-extrabold text-sm hover:opacity-95 shadow-md transition">
+                    ✅ 최종 제출하기
+                  </button>
+                ` : `
+                  <button id="btn-susi-submit" type="submit" class="px-7 py-3.5 rounded-xl bg-warm text-white font-extrabold text-sm hover:opacity-95 shadow-md transition">
+                    수정 내용 저장하기
+                  </button>
+                `}
               </div>
-            ` : (isPreview ? `<p class="text-center text-xs text-stone-400">미리보기 모드에서는 제출 버튼이 비활성화됩니다.</p>` : "")}
+            ` : (isPreview ? `
+              <div class="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                <span class="px-4 py-2.5 rounded-xl bg-white border-2 border-stone-200 text-stone-400 font-bold text-xs">💾 임시저장 (학생 화면)</span>
+                <span class="px-5 py-2.5 rounded-xl bg-stone-200 text-stone-500 font-bold text-xs">✅ 최종 제출하기 (학생 화면)</span>
+              </div>
+              <p class="text-center text-xs text-stone-400">미리보기 모드에서는 저장·제출 버튼이 비활성화됩니다.</p>
+            ` : "")}
           </form>
         `;
 
         if (!readOnly && !isPreview) {
-          $("susi-form").addEventListener("submit", async (e) => {
-            e.preventDefault();
-            const fd = new FormData(e.target);
+          const saveSusiForm = async (mode) => {
+            const formEl = $("susi-form");
+            const fd = new FormData(formEl);
             const choicesData = Array.from({ length: 6 }, (_, i) => ({
               univ: (fd.get(`univ_${i}`) || "").trim(),
               major: (fd.get(`major_${i}`) || "").trim(),
               track: (fd.get(`track_${i}`) || "").trim(),
               minScore: (fd.get(`min_${i}`) || "").trim(),
             }));
+
+            const isDraftMode = mode === "draft";
             const payload = {
               uid: state.user.uid,
               email: state.user.email || "",
               studentNo: state.profile.studentNo || "",
               studentName: state.profile.name || "",
               boardId: board.id,
+              status: isDraftMode ? "draft" : "submitted",
               answers: {
                 sec1: (fd.get("sec1") || "").trim(),
                 choices: choicesData,
@@ -1129,16 +1192,36 @@
               },
               updatedAt: serverTimestamp(),
             };
+            if (!isDraftMode) {
+              payload.submittedAt = serverTimestamp();
+            }
+
+            const buttons = formEl.querySelectorAll("button");
+            buttons.forEach((b) => (b.disabled = true));
             try {
               await setDoc(doc(db, "boards", board.id, "submissions", state.user.uid), payload, { merge: true });
               state.mySubmissions[board.id] = { ...payload, updatedAt: new Date() };
-              showToast("수시 지원 희망서가 안전하게 제출되었습니다!", "success");
+              if (isDraftMode) {
+                showToast("임시저장되었습니다! 나중에 이어서 작성한 뒤 꼭 최종 제출해 주세요.", "warn");
+              } else {
+                showToast(finalDone ? "수정된 내용이 안전하게 저장되었습니다!" : "수시 지원 희망서가 최종 제출되었습니다!", "success");
+              }
               renderSidebar();
               renderMain();
             } catch (err) {
               console.error(err);
-              showToast("제출 실패: " + err.message, "error");
+              showToast((isDraftMode ? "임시저장 실패: " : "제출 실패: ") + err.message, "error");
+              buttons.forEach((b) => (b.disabled = false));
             }
+          };
+
+          $("susi-form").addEventListener("submit", (e) => {
+            e.preventDefault();
+            saveSusiForm("submitted");
+          });
+
+          $("susi-form").querySelectorAll(".btn-susi-draft").forEach((btn) => {
+            btn.addEventListener("click", () => saveSusiForm("draft"));
           });
         }
         return;
@@ -1150,8 +1233,7 @@
 
       targetEl.innerHTML = `
         <div class="space-y-5">
-          ${readOnly ? `<div class="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-semibold">🔒 현재 마감된 게시판입니다. 제출한 내용 확인만 가능합니다.</div>` : ""}
-          ${existing ? `<div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">✅ 참여 완료 (${formatTime(existing.updatedAt)}) — 마감 전까지 수정할 수 있어요.</div>` : ""}
+          ${statusBannerHtml}
           ${publicSummaryHtml}
 
           <form id="custom-board-form" class="space-y-4">
@@ -1207,20 +1289,29 @@
             }).join("") : `<div class="diary-card p-6 text-center text-sm text-stone-500">아직 등록된 문항이 없습니다.</div>`}
 
             ${!readOnly && !isPreview && questions.length ? `
-              <div class="flex justify-end">
-                <button type="submit" class="px-7 py-3.5 rounded-xl bg-warm text-white font-extrabold text-sm hover:opacity-95 shadow-md transition">
-                  ${existing ? "수정 내용 저장하기" : "제출하기"}
-                </button>
+              <div class="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                ${!finalDone ? `
+                  <button id="btn-custom-draft" type="button" class="px-5 py-3.5 rounded-xl bg-white border-2 border-stone-300 hover:border-ink text-ink font-extrabold text-sm shadow-sm transition">
+                    💾 임시저장
+                  </button>
+                  <button type="submit" class="px-7 py-3.5 rounded-xl bg-warm text-white font-extrabold text-sm hover:opacity-95 shadow-md transition">
+                    ✅ 최종 제출하기
+                  </button>
+                ` : `
+                  <button type="submit" class="px-7 py-3.5 rounded-xl bg-warm text-white font-extrabold text-sm hover:opacity-95 shadow-md transition">
+                    수정 내용 저장하기
+                  </button>
+                `}
               </div>
-            ` : (isPreview ? `<p class="text-center text-xs text-stone-400">미리보기 모드에서는 제출 버튼이 비활성화됩니다.</p>` : "")}
+            ` : (isPreview ? `<p class="text-center text-xs text-stone-400">미리보기 모드에서는 저장·제출 버튼이 비활성화됩니다.</p>` : "")}
           </form>
         </div>
       `;
 
       if (!readOnly && !isPreview && questions.length) {
-        $("custom-board-form").addEventListener("submit", async (e) => {
-          e.preventDefault();
-          const formEl = e.target;
+        const saveCustomForm = async (mode) => {
+          const isDraftMode = mode === "draft";
+          const formEl = $("custom-board-form");
           const collected = {};
 
           for (const q of questions) {
@@ -1228,19 +1319,21 @@
               const checked = [...formEl.querySelectorAll(`input[name="q_${CSS.escape(q.id)}"]:checked`)].map((i) => i.value);
               const otherInput = formEl.querySelector(`input[name="q_other_${CSS.escape(q.id)}"]`);
               const otherText = otherInput ? otherInput.value.trim() : "";
-              if (q.required !== false && checked.length === 0) {
-                showToast(`"${q.title}" 문항을 선택해 주세요.`, "warn");
-                return;
-              }
-              if (checked.includes("__OTHER__") && !otherText) {
-                showToast(`"${q.title}" 기타 항목 내용을 입력해 주세요.`, "warn");
-                return;
+              if (!isDraftMode) {
+                if (q.required !== false && checked.length === 0) {
+                  showToast(`"${q.title}" 문항을 선택해 주세요.`, "warn");
+                  return;
+                }
+                if (checked.includes("__OTHER__") && !otherText) {
+                  showToast(`"${q.title}" 기타 항목 내용을 입력해 주세요.`, "warn");
+                  return;
+                }
               }
               collected[q.id] = { selected: checked, otherText };
             } else {
               const ta = formEl.querySelector(`textarea[name="q_text_${CSS.escape(q.id)}"]`);
               const val = ta ? ta.value.trim() : "";
-              if (q.required !== false && !val) {
+              if (!isDraftMode && q.required !== false && !val) {
                 showToast(`"${q.title}" 내용을 입력해 주세요.`, "warn");
                 return;
               }
@@ -1254,20 +1347,38 @@
             studentNo: state.profile.studentNo || "",
             studentName: state.profile.name || "",
             boardId: board.id,
+            status: isDraftMode ? "draft" : "submitted",
             answers: collected,
             updatedAt: serverTimestamp(),
           };
+          if (!isDraftMode) {
+            payload.submittedAt = serverTimestamp();
+          }
+
+          const buttons = formEl.querySelectorAll("button");
+          buttons.forEach((b) => (b.disabled = true));
           try {
             await setDoc(doc(db, "boards", board.id, "submissions", state.user.uid), payload, { merge: true });
             state.mySubmissions[board.id] = { ...payload, updatedAt: new Date() };
-            showToast("정상적으로 제출되었습니다!", "success");
+            if (isDraftMode) {
+              showToast("임시저장되었습니다! 작성을 마친 뒤 꼭 최종 제출하기를 눌러 주세요.", "warn");
+            } else {
+              showToast(finalDone ? "수정 내용이 저장되었습니다!" : "정상적으로 최종 제출되었습니다!", "success");
+            }
             renderSidebar();
             renderMain();
           } catch (err) {
             console.error(err);
-            showToast("제출 실패: " + err.message, "error");
+            showToast((isDraftMode ? "임시저장 실패: " : "제출 실패: ") + err.message, "error");
+            buttons.forEach((b) => (b.disabled = false));
           }
+        };
+
+        $("custom-board-form").addEventListener("submit", (e) => {
+          e.preventDefault();
+          saveCustomForm("submitted");
         });
+        $("btn-custom-draft")?.addEventListener("click", () => saveCustomForm("draft"));
       }
     }
 
@@ -1313,22 +1424,27 @@
     }
 
     // ---------------------------------------------------------
-    // 9-B. Teacher Results Dashboard (Charts + Non-submitters + CSV)
+    // 9-B. Teacher Results Dashboard (Charts + Drafts + Non-submitters + CSV)
     // ---------------------------------------------------------
     function renderTeacherBoardResults(targetEl, board) {
-      const subs = state.boardSubmissions[board.id] || [];
-      const submittedUids = new Set(subs.map((s) => s.uid || s.id));
-      const registeredStudents = state.usersList.filter((u) => u.role !== "teacher");
-      const nonSubmitters = registeredStudents.filter((u) => !submittedUids.has(u.uid || u.id));
+      const allSubs = state.boardSubmissions[board.id] || [];
+      const finalSubs = allSubs.filter(isFinalSubmitted);
+      const draftSubs = allSubs.filter(isDraftSubmission);
+      const orderedSubs = [...finalSubs, ...draftSubs];
 
-      // Poll charts for poll/mixed boards
+      const finalUids = new Set(finalSubs.map((s) => s.uid || s.id));
+      const draftUids = new Set(draftSubs.map((s) => s.uid || s.id));
+      const registeredStudents = state.usersList.filter((u) => u.role !== "teacher");
+      const nonSubmitters = registeredStudents.filter((u) => !finalUids.has(u.uid || u.id));
+
+      // Poll charts for poll/mixed boards (only final submitted responses are tallied)
       const pollQuestions = (board.questions || []).filter((q) => q.kind === "poll");
       let pollChartsHtml = "";
       if (pollQuestions.length > 0) {
         pollChartsHtml = `
           <div class="space-y-4">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-base font-extrabold text-ink">📊 실시간 투표 집계 그래프</h3>
+              <h3 class="text-base font-extrabold text-ink">📊 실시간 투표 집계 그래프 <span class="text-xs font-medium text-stone-400">(최종 제출 기준)</span></h3>
               <div class="flex gap-2">
                 <button id="btn-publish-poll-summary" class="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold transition">
                   📢 학생에게 결과 그래프 공개/업데이트
@@ -1343,7 +1459,7 @@
               if (q.allowOther) { tally["기타(직접 입력)"] = 0; voters["기타(직접 입력)"] = []; }
               const otherEntries = [];
 
-              subs.forEach((s) => {
+              finalSubs.forEach((s) => {
                 const a = s.answers?.[q.id];
                 const sel = Array.isArray(a?.selected) ? a.selected : [];
                 const labelName = `${s.studentNo || ""} ${s.studentName || ""}`.trim() || s.email || "학생";
@@ -1410,9 +1526,10 @@
         `;
       }
 
-      // Individual submissions list
-      const subsListHtml = subs.length
-        ? subs.map((s) => {
+      // Individual submissions list (Final first, then Drafts collapsed)
+      const subsListHtml = orderedSubs.length
+        ? orderedSubs.map((s) => {
+            const isDraft = isDraftSubmission(s);
             let bodyHtml = "";
             if (board.type === "susi2028") {
               const a = s.answers || {};
@@ -1450,11 +1567,15 @@
             }
 
             return `
-              <details class="diary-card p-4 group" open>
+              <details class="diary-card p-4 group ${isDraft ? "border-amber-200 bg-amber-50/30" : ""}" ${isDraft ? "" : "open"}>
                 <summary class="flex flex-wrap items-center justify-between gap-2 cursor-pointer list-none">
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
                     <span class="px-2.5 py-0.5 rounded-full bg-kraft text-xs font-extrabold text-ink">${esc(s.studentNo || "-")}</span>
                     <span class="font-extrabold text-ink">${esc(s.studentName || "이름 없음")}</span>
+                    ${isDraft
+                      ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">📝 임시저장 (미제출)</span>`
+                      : `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 text-[11px] font-bold">✅ 최종 제출</span>`
+                    }
                     <span class="text-xs text-stone-400">${formatTime(s.updatedAt)}</span>
                   </div>
                   <button data-del-sub="${esc(s.id)}" class="btn-del-sub text-xs text-rose-500 hover:underline font-semibold">삭제</button>
@@ -1468,10 +1589,14 @@
       targetEl.innerHTML = `
         <div class="space-y-6">
           <!-- Stats & Non-submitters -->
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
             <div class="diary-card p-4">
-              <div class="text-xs text-stone-500 font-semibold">제출 완료</div>
-              <div class="text-2xl font-extrabold text-emerald-700 mt-1">${subs.length}명</div>
+              <div class="text-xs text-stone-500 font-semibold">최종 제출 완료</div>
+              <div class="text-2xl font-extrabold text-emerald-700 mt-1">${finalSubs.length}명</div>
+            </div>
+            <div class="diary-card p-4">
+              <div class="text-xs text-stone-500 font-semibold">임시저장 (작성 중)</div>
+              <div class="text-2xl font-extrabold text-amber-600 mt-1">${draftSubs.length}명</div>
             </div>
             <div class="diary-card p-4">
               <div class="text-xs text-stone-500 font-semibold">가입 학생 수</div>
@@ -1484,10 +1609,15 @@
           </div>
 
           <div class="diary-card p-4 space-y-2">
-            <div class="text-xs font-extrabold text-stone-600">📌 미참여 학생 명단 (${nonSubmitters.length}명)</div>
+            <div class="text-xs font-extrabold text-stone-600">📌 미제출 학생 명단 (${nonSubmitters.length}명)</div>
             ${nonSubmitters.length
-              ? `<div class="flex flex-wrap gap-1.5">${nonSubmitters.map((u) => `<span class="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">${esc(u.studentNo)} ${esc(u.name)}</span>`).join("")}</div>`
-              : `<p class="text-xs text-emerald-700 font-semibold">${registeredStudents.length ? "🎉 등록된 모든 학생이 참여를 완료했어요!" : "아직 등록된 학생이 없습니다."}</p>`
+              ? `<div class="flex flex-wrap gap-1.5">${nonSubmitters.map((u) => {
+                  const hasDraft = draftUids.has(u.uid || u.id);
+                  return hasDraft
+                    ? `<span class="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-xs font-bold">${esc(u.studentNo)} ${esc(u.name)} (임시저장 중)</span>`
+                    : `<span class="px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">${esc(u.studentNo)} ${esc(u.name)}</span>`;
+                }).join("")}</div>`
+              : `<p class="text-xs text-emerald-700 font-semibold">${registeredStudents.length ? "🎉 등록된 모든 학생이 최종 제출을 완료했어요!" : "아직 등록된 학생이 없습니다."}</p>`
             }
           </div>
 
@@ -1495,22 +1625,22 @@
 
           <div class="space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h3 class="text-base font-extrabold text-ink">📄 학생별 제출 내역 (${subs.length}건)</h3>
-              ${subs.length ? `<button id="btn-export-csv" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition">📥 엑셀(CSV) 다운로드</button>` : ""}
+              <h3 class="text-base font-extrabold text-ink">📄 학생별 제출 내역 (최종 ${finalSubs.length}건${draftSubs.length ? ` · 임시저장 ${draftSubs.length}건` : ""})</h3>
+              ${orderedSubs.length ? `<button id="btn-export-csv" class="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold transition">📥 엑셀(CSV) 다운로드</button>` : ""}
             </div>
             <div class="space-y-3">${subsListHtml}</div>
           </div>
         </div>
       `;
 
-      // Bind publish poll summary
+      // Bind publish poll summary (using finalSubs only)
       $("btn-publish-poll-summary")?.addEventListener("click", async () => {
         const questionsSummary = {};
         pollQuestions.forEach((q) => {
           const tally = {};
           (q.options || []).forEach((o) => (tally[o] = 0));
           if (q.allowOther) tally["기타(직접 입력)"] = 0;
-          subs.forEach((s) => {
+          finalSubs.forEach((s) => {
             const sel = s.answers?.[q.id]?.selected || [];
             sel.forEach((v) => {
               const key = v === "__OTHER__" ? "기타(직접 입력)" : v;
@@ -1522,7 +1652,7 @@
         try {
           await setDoc(doc(db, "boards", board.id), {
             publicPollSummary: {
-              totalRespondents: subs.length,
+              totalRespondents: finalSubs.length,
               questions: questionsSummary,
               updatedAt: new Date().toISOString(),
             }
@@ -1547,10 +1677,10 @@
         btn.addEventListener("click", async (e) => {
           e.preventDefault();
           e.stopPropagation();
-          if (!confirm("이 학생의 제출 내역을 삭제할까요?")) return;
+          if (!confirm("이 학생의 제출/임시저장 내역을 삭제할까요?")) return;
           try {
             await deleteDoc(doc(db, "boards", board.id, "submissions", btn.dataset.delSub));
-            showToast("제출 내역이 삭제되었습니다.", "info");
+            showToast("내역이 삭제되었습니다.", "info");
           } catch (err) {
             showToast("삭제 실패: " + err.message, "error");
           }
@@ -1558,7 +1688,7 @@
       });
 
       // Export CSV
-      $("btn-export-csv")?.addEventListener("click", () => exportBoardCSV(board, subs));
+      $("btn-export-csv")?.addEventListener("click", () => exportBoardCSV(board, orderedSubs));
     }
 
     function exportBoardCSV(board, subs) {
@@ -1567,13 +1697,16 @@
       let rows = [];
 
       if (board.type === "susi2028") {
-        headers = ["학번", "이름", "제출일시", "1.희망진로", "1지망", "2지망", "3지망", "4지망", "5지망", "6지망", "3.지원전략", "4.담임께"];
+        headers = ["학번", "이름", "제출상태", "저장/제출일시", "1.희망진로", "1지망", "2지망", "3지망", "4지망", "5지망", "6지망", "3.지원전략", "4.담임께"];
         rows = subs.map((s) => {
           const a = s.answers || {};
           const ch = Array.isArray(a.choices) ? a.choices : [];
           const fmt = (c) => c ? [c.univ, c.major, c.track, c.minScore].filter(Boolean).join(" / ") : "";
           return [
-            s.studentNo, s.studentName, formatTime(s.updatedAt),
+            s.studentNo,
+            s.studentName,
+            isDraftSubmission(s) ? "임시저장" : "최종제출",
+            formatTime(s.updatedAt),
             a.sec1 || "",
             fmt(ch[0]), fmt(ch[1]), fmt(ch[2]), fmt(ch[3]), fmt(ch[4]), fmt(ch[5]),
             a.sec3 || "", a.sec4 || ""
@@ -1581,10 +1714,13 @@
         });
       } else {
         const qs = board.questions || [];
-        headers = ["학번", "이름", "제출일시", ...qs.map((q) => q.title)];
+        headers = ["학번", "이름", "제출상태", "저장/제출일시", ...qs.map((q) => q.title)];
         rows = subs.map((s) => {
           return [
-            s.studentNo, s.studentName, formatTime(s.updatedAt),
+            s.studentNo,
+            s.studentName,
+            isDraftSubmission(s) ? "임시저장" : "최종제출",
+            formatTime(s.updatedAt),
             ...qs.map((q) => {
               const a = s.answers?.[q.id];
               if (q.kind === "poll") {
@@ -1775,7 +1911,7 @@
             </div>
             <div class="sm:col-span-2">
               <label class="block text-xs font-bold text-stone-700 mb-1">설명 (선택)</label>
-              <input id="ed-desc" type="text" value="${esc(existingBoard?.description || "")}" placeholder="학생들에게 보여줄 간단한 안내 문구" class="w-full px-3.5 py-2 rounded-xl border border-stone-300 text-sm" />
+              <input id="ed-desc" type="text" value="${esc(existingBoard?.description || "")}" placeholder="학생들에게 보여줄 간단한 안내 문구" class="w-full px-3.5 py-2.5 rounded-xl border border-stone-300 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-bold text-stone-700 mb-1">마감 날짜</label>
